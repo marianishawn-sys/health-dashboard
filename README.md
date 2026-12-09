@@ -1,4 +1,4 @@
-# Nutrition Concierge — v7.42.0
+# Nutrition Concierge — v7.43.0
 
 Single-file React PWA. No build step. Edit `index.html`, push, GitHub Pages rebuilds in ~30 seconds.
 
@@ -44,6 +44,9 @@ Single-file React PWA. No build step. Edit `index.html`, push, GitHub Pages rebu
   2. Subtracts pantry count-tracked stock (same unit family only).
   3. State-tracked items: `"have"` = sufficient; `"low"`/`"out"` = left in NEEDS RESTOCKING.
   4. Replaces all previous `source:"plan"` grocery entries with fresh shortfall list.
+
+### v7.43.0 — Coach can remove grocery items
+- `coach-grocery.json` items may carry `"op": "remove"`: every grocery row with a matching name is removed (case, spacing, plural "s" and a trailing "(312g)" note ignored), from both the shopping list and the legacy list. Items without `op` are added as before.
 
 ### v7.42.0 — Plan future days
 - ▶, swipe left and the date pickers now go past today, so you can plan tomorrow or the week. Future days are marked TOMORROW / IN N DAYS · PLANNING.
