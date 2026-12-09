@@ -47,7 +47,7 @@
     // see folders by name (only files the app itself created), so we pin the ID directly.
     const DRIVE_FOLDER_ID = "11i-0SWaBcn6ARiUKag8mvI9DRDxUcfyI";
     const CLAUDE_MODEL = "claude-sonnet-4-6";
-    const VERSION = "v7.43.0";
+    const VERSION = "v7.44.0";
 
     const TARGETS = {
       high: { cal: 2228, protein: 178, carbs: 247, fat: 59, fibre: 30 },
@@ -982,7 +982,10 @@
     // Uses each row's explicit grams if present, else quantity × grams-per-unit.
     // Returns null if no ingredient has macros (so we don't store a bogus all-zero).
     const pluralizeUnit = (w, n) => n === 1 ? w : (/s$/.test(w) ? w : w + "s");
-    const isPerGramRecipe = (r) => !!r && (/1\s*g\s*=\s*1\s*serv/i.test(r.name || "") || /^1\s*g\b/i.test(r.servingLabel || ""));
+    const isPerGramRecipe = (r) => !!r && (/1\s*g\s*=\s*1\s*serv/i.test(r.name || "") || /^1\s*g\b/i.test(r.servingLabel || ""))
+      && !(r.perServing && r.perServing.cal >= 20);
+    // Per-gram recipes: grams in one estimated serving (batch weight ÷ estServings), or null.
+    const servingGramsOf = (r) => isPerGramRecipe(r) && r.estServings > 0 && r.servings > 0 ? Math.round(r.servings / r.estServings) : null;
 
     const computePerServing = (rows, servings, ingredients) => {
       const n = Math.max(1, Number(servings) || 1);
@@ -2775,7 +2778,8 @@
     // ───────────────────── RECIPE LOG (log a recipe by servings) ─────────────────────
     function RecipeLog({ recipe, slot, onCancel, onLog }) {
       const ps = recipe.perServing || {};
-      const [servStr, setServStr] = useState("1");
+      const perGram = isPerGramRecipe(recipe), servG = servingGramsOf(recipe);
+      const [servStr, setServStr] = useState(perGram ? String(servG || 100) : "1");
       const n = parseFloat(servStr) || 0;
       const m = { cal: round((ps.cal||0)*n), protein: round((ps.protein||0)*n,1), carbs: round((ps.carbs||0)*n,1), fat: round((ps.fat||0)*n,1) };
       const step = (d) => setServStr(String(Math.max(0, round(n + d, 2))));
@@ -2805,7 +2809,8 @@
               <button onClick={() => step(1)} style={stepBtn}>+1</button>
             </div>
             <div style={{ display:"flex", gap:6 }}>
-              {[0.5,1,2,3].map(v => (<button key={v} onClick={() => setServStr(String(v))} style={preset(n===v)}>{v}</button>))}
+              {(perGram ? (servG ? [0.5,1,1.5,2].map(k => Math.round(servG * k)) : [100,200,300,400]) : [0.5,1,2,3]).map(v => (
+                <button key={v} onClick={() => setServStr(String(v))} style={preset(n===v)}>{perGram && servG ? (v === servG ? "1 srv" : v === Math.round(servG*0.5) ? "½ srv" : v === Math.round(servG*1.5) ? "1½ srv" : "2 srv") + " · " + v + "g" : perGram ? v + "g" : v}</button>))}
             </div>
           </div>
           <div style={{ background:`linear-gradient(135deg, ${S.accent}1a, ${S.accent}08)`, border:`1px solid ${S.accent}44`, borderRadius:12, padding:14, marginBottom:14 }}>
@@ -2820,7 +2825,7 @@
             </div>
           </div>
           <button onClick={() => onLog(n)} style={{ width:"100%", background:S.accent, color:"#0a0c0f", border:"none", borderRadius:12, padding:"16px", fontSize:13, fontWeight:700, letterSpacing:1.5, cursor:"pointer", marginBottom:8 }}>
-            LOG {round(n,2)} {n === 1 ? "SERVING" : "SERVINGS"}
+            LOG {round(n,2)} {perGram ? "g" : n === 1 ? "SERVING" : "SERVINGS"}
           </button>
         </div>
       );
@@ -3400,6 +3405,7 @@
     function RecipeEditor({ recipe, ingredients, onSave, onCancel, apiKey, onCreateIngredient, onAddScanned, onRecipePhotos, onMissingKey, quickIngredients }) {
       const [name, setName]             = useState(recipe.name || "");
       const [servings, setServings]     = useState(recipe.servings || 2);
+      const [estServings, setEstServings] = useState(recipe.estServings ? String(recipe.estServings) : "");
       const [rows, setRows]             = useState(recipe.ingredients || []);
       const [instructions, setInstructions] = useState(recipe.instructions || "");
       const [ingSearch, setIngSearch]   = useState("");
@@ -3483,7 +3489,8 @@
         if (!name.trim() || rows.length === 0) return;
         const perServing = computePerServing(rows, servings, ingredients);
         const { _estimated, ...base } = recipe;
-        onSave({ ...base, name: name.trim(), servings: Math.max(0.25, Number(servings) || 2), ingredients: rows.map(r => ({ ...r, quantity: Number(r.quantity) || 0 })), instructions, ...(perServing ? { perServing } : {}) });
+        const est = Number(estServings);
+        onSave({ ...base, ...(est > 0 ? { estServings: est } : { estServings: undefined }), name: name.trim(), servings: Math.max(0.25, Number(servings) || 2), ingredients: rows.map(r => ({ ...r, quantity: Number(r.quantity) || 0 })), instructions, ...(perServing ? { perServing } : {}) });
       };
 
       const panelStyle = { background:S.panel, border:"1px solid "+S.border, borderRadius:10 };
@@ -3509,7 +3516,7 @@
 
             {/* Servings stepper */}
             <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:16 }}>
-              <span style={{ fontSize:12, color:S.dim, flex:1 }}>Servings it makes</span>
+              <span style={{ fontSize:12, color:S.dim, flex:1 }}>{/1\s*g\s*=\s*1\s*serv/i.test(name) || /^1\s*g\b/i.test(recipe.servingLabel || "") ? "Batch weight (g) · 1 g = 1 serving" : "Servings it makes"}</span>
               <button onClick={() => setServings(s => Math.max(1, (Number(s)||1) - 1))} style={stepBtn}>−</button>
               <input type="text" inputMode="decimal" value={servings}
                 onChange={e => setServings(e.target.value)}
@@ -3521,6 +3528,15 @@
             {estimated && (
               <div style={{ background:`${S.accent}14`, border:`1px solid ${S.accent}55`, borderRadius:10, padding:"9px 11px", marginBottom:12, fontSize:11, color:S.text, lineHeight:1.45 }}>
                 ⚠ No written recipe in the photo — these ingredients and amounts were <b>estimated</b> from the dish. Check them against what you actually used before saving.
+              </div>
+            )}
+
+            {(/1\s*g\s*=\s*1\s*serv/i.test(name) || /^1\s*g\b/i.test(recipe.servingLabel || "")) && (
+              <div style={{ display:"flex", alignItems:"center", gap:8, margin:"-6px 0 16px" }}>
+                <span style={{ fontSize:12, color:S.dim, flex:1 }}>About how many servings?{Number(estServings) > 0 && Number(servings) > 0 ? <span style={{ color:S.dimmer }}> (~{Math.round(Number(servings) / Number(estServings))} g each)</span> : ""}</span>
+                <input type="text" inputMode="decimal" value={estServings} placeholder="e.g. 4"
+                  onChange={e => setEstServings(e.target.value.replace(/[^0-9.]/g, ""))}
+                  style={{ ...inputStyle, width:56, textAlign:"center", fontSize:16, fontWeight:600 }} />
               </div>
             )}
 
@@ -4261,16 +4277,26 @@ Return ONLY this JSON:
                 borderRadius:12, marginBottom:10, overflow:"hidden" }}>
 
                 {/* Header row */}
-                <div onClick={() => setExpandedId(isExpanded ? null : recipe.id)}
+                <div onClick={() => { setExpandedId(isExpanded ? null : recipe.id); if (!isExpanded) setDiaryServings(String(servingGramsOf(recipe) || (isPerGramRecipe(recipe) ? 100 : 1))); }}
                   style={{ display:"flex", alignItems:"center", padding:"12px 14px", cursor:"pointer" }}>
                   <div style={{ flex:1 }}>
                     <div style={{ fontSize:14, fontWeight:600, color:S.text }}>{recipe.name}</div>
                     <div style={{ fontSize:11, color:S.dim, marginTop:2 }}>
-                      {recipe.servings} serving{recipe.servings !== 1 ? "s" : ""}
-                      {recipe.servingLabel ? <span style={{ color:S.dimmer }}> ({recipe.servingLabel})</span> : ""}
+                      {isPerGramRecipe(recipe)
+                        ? <>{recipe.servings} g batch{servingGramsOf(recipe) ? <span style={{ color:S.text }}> · ≈ {recipe.estServings} serving{recipe.estServings !== 1 ? "s" : ""} (~{servingGramsOf(recipe)} g each)</span> : ""}</>
+                        : <>{recipe.servings} serving{recipe.servings !== 1 ? "s" : ""}{recipe.servingLabel ? <span style={{ color:S.dimmer }}> ({recipe.servingLabel})</span> : ""}</>}
                       {" · "}{recipe.ingredients.length} ingredient{recipe.ingredients.length !== 1 ? "s" : ""}
                     </div>
-                    {recipe.perServing && (
+                    {recipe.perServing && isPerGramRecipe(recipe) && (() => {
+                      const g = servingGramsOf(recipe) || 100, ps = recipe.perServing;
+                      return (
+                        <div style={{ fontSize:10, color:S.dimmer, marginTop:2 }}>
+                          {round(ps.cal * g)} cal · {round(ps.protein * g, 1)}g P · {round(ps.carbs * g, 1)}g C · {round(ps.fat * g, 1)}g F
+                          {ps.fibre > 0 ? ` · ${round(ps.fibre * g, 1)}g fibre` : ""}{" "}/ {servingGramsOf(recipe) ? `serving (${g} g)` : "100 g"}
+                        </div>
+                      );
+                    })()}
+                    {recipe.perServing && !isPerGramRecipe(recipe) && (
                       <div style={{ fontSize:10, color:S.dimmer, marginTop:2 }}>
                         {recipe.perServing.cal} cal · {recipe.perServing.protein}g P · {recipe.perServing.carbs}g C · {recipe.perServing.fat}g F
                         {recipe.perServing.fibre > 0 ? ` · ${recipe.perServing.fibre}g fibre` : ""}
@@ -4316,8 +4342,17 @@ Return ONLY this JSON:
                         <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:8 }}>
                           <input type="text" inputMode="decimal" value={diaryServings} onChange={e=>setDiaryServings(e.target.value)}
                             style={{ flex:1, background:S.panel2, border:"1px solid "+S.border, borderRadius:8, padding:"9px 10px", color:S.text, fontSize:13, outline:"none" }} />
-                          <span style={{ fontSize:11, color:S.dim, whiteSpace:"nowrap", minWidth:62, textAlign:"center" }}>servings</span>
+                          <span style={{ fontSize:11, color:S.dim, whiteSpace:"nowrap", minWidth:62, textAlign:"center" }}>{isPerGramRecipe(recipe) ? "grams" : "servings"}</span>
                         </div>
+                        {servingGramsOf(recipe) && (
+                          <div style={{ display:"flex", gap:5, marginBottom:8 }}>
+                            {[0.5, 1, 1.5, 2].map(k => { const g = Math.round(servingGramsOf(recipe) * k); return (
+                              <button key={k} onClick={() => setDiaryServings(String(g))}
+                                style={{ flex:1, padding:"6px 2px", borderRadius:7, border:`1px solid ${parseFloat(diaryServings)===g?S.accent:S.border}`, background:parseFloat(diaryServings)===g?`${S.accent}22`:S.panel2, color:parseFloat(diaryServings)===g?S.accent:S.dim, fontSize:10, fontWeight:600, cursor:"pointer" }}>
+                                {k === 0.5 ? "½" : k === 1.5 ? "1½" : k} srv · {g}g
+                              </button>); })}
+                          </div>
+                        )}
                         {(() => { const n = parseFloat(diaryServings)||0; const ps = recipe.perServing; return (
                           <div style={{ fontSize:10, color:S.dimmer, marginBottom:8, fontFamily:"'DM Mono',monospace" }}>
                             will log: {round((ps.cal||0)*n)} cal · {round((ps.protein||0)*n,1)}P · {round((ps.carbs||0)*n,1)}C · {round((ps.fat||0)*n,1)}F
