@@ -1,4 +1,4 @@
-# Nutrition Concierge — v7.41.0
+# Nutrition Concierge — v7.42.0
 
 Single-file React PWA. No build step. Edit `index.html`, push, GitHub Pages rebuilds in ~30 seconds.
 
@@ -44,6 +44,9 @@ Single-file React PWA. No build step. Edit `index.html`, push, GitHub Pages rebu
   2. Subtracts pantry count-tracked stock (same unit family only).
   3. State-tracked items: `"have"` = sufficient; `"low"`/`"out"` = left in NEEDS RESTOCKING.
   4. Replaces all previous `source:"plan"` grocery entries with fresh shortfall list.
+
+### v7.42.0 — Plan future days
+- ▶, swipe left and the date pickers now go past today, so you can plan tomorrow or the week. Future days are marked TOMORROW / IN N DAYS · PLANNING.
 
 ### v7.41.0 — Recipe entry editing, recent-first food list, native units, decimals
 - Tapping a logged recipe opens the right numbers (per-gram recipes edit in grams, others in servings). Per-gram recipes log as "542 g".
