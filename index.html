@@ -47,7 +47,7 @@
     // see folders by name (only files the app itself created), so we pin the ID directly.
     const DRIVE_FOLDER_ID = "11i-0SWaBcn6ARiUKag8mvI9DRDxUcfyI";
     const CLAUDE_MODEL = "claude-sonnet-4-6";
-    const VERSION = "v7.41.0";
+    const VERSION = "v7.42.0";
 
     const TARGETS = {
       high: { cal: 2228, protein: 178, carbs: 247, fat: 59, fibre: 30 },
@@ -1763,8 +1763,7 @@
           const dx = t.clientX - st.x, dy = t.clientY - st.y;
           if (Math.abs(dx) < TH || Math.abs(dx) < Math.abs(dy) * 1.5) return;  // mostly vertical → ignore
           const d = new Date(selectedDate + "T12:00:00");
-          if (dx < 0) {                       // swipe left → next day (never past today)
-            if (selectedDate >= today) return;
+          if (dx < 0) {                       // swipe left → next day (future days allowed, for planning)
             d.setDate(d.getDate() + 1);
           } else {                            // swipe right → previous day
             d.setDate(d.getDate() - 1);
@@ -1796,7 +1795,7 @@
             d.setDate(d.getDate() - 1);
             onDateChange(d.toISOString().slice(0, 10));
           }
-          if (e.key === "ArrowRight" && selectedDate < today) {
+          if (e.key === "ArrowRight") {
             const d = new Date(selectedDate + "T12:00:00");
             d.setDate(d.getDate() + 1);
             onDateChange(d.toISOString().slice(0, 10));
@@ -1831,22 +1830,20 @@
             <button onClick={openDatePicker}
               style={{ flex:1, textAlign:"center", background:"none", border:"none", cursor:"pointer", padding:"4px 0" }}>
               <div style={{ fontSize:13, fontWeight:600, color:S.text }}>📅 {dayLabel}</div>
-              <div style={{ fontSize:10, marginTop:3, letterSpacing:1, color: isToday ? S.green : S.dim }}>
-                {isToday ? "TODAY" : daysAgo === 1 ? "YESTERDAY" : "—" + daysAgo + " DAYS AGO"}
+              <div style={{ fontSize:10, marginTop:3, letterSpacing:1, color: isToday ? S.green : daysAgo < 0 ? S.blue : S.dim }}>
+                {isToday ? "TODAY" : daysAgo === 1 ? "YESTERDAY" : daysAgo === -1 ? "TOMORROW · PLANNING" : daysAgo < 0 ? "IN " + (-daysAgo) + " DAYS · PLANNING" : "—" + daysAgo + " DAYS AGO"}
               </div>
             </button>
             <input
               ref={dateInputRef}
               type="date"
               value={selectedDate}
-              max={today}
               onChange={e => e.target.value && onDateChange(e.target.value)}
               style={{ position:"absolute", width:1, height:1, opacity:0.01, pointerEvents:"none" }}
             />
             <button
-              onClick={() => { if (!isToday) { const d = new Date(selectedDate + "T12:00:00"); d.setDate(d.getDate()+1); onDateChange(d.toISOString().slice(0,10)); }}}
-              disabled={isToday}
-              style={{ background:"none", border:"none", color: isToday ? S.dimmer : S.text, fontSize:20, cursor: isToday ? "not-allowed" : "pointer", padding:"4px 14px", lineHeight:1 }}>▶</button>
+              onClick={() => { const d = new Date(selectedDate + "T12:00:00"); d.setDate(d.getDate()+1); onDateChange(d.toISOString().slice(0,10)); }}
+              style={{ background:"none", border:"none", color:S.text, fontSize:20, cursor:"pointer", padding:"4px 14px", lineHeight:1 }}>▶</button>
           </div>
 
           {/* Undo delete toast */}
@@ -1912,7 +1909,7 @@
                   {copyFrom.toUpperCase()} <span style={{ fontSize:12, color:S.dim }}>· {(day[copyFrom] || []).length} item{(day[copyFrom] || []).length !== 1 ? "s" : ""}</span>
                 </div>
                 <div style={{ fontSize:9, letterSpacing:1.5, color:S.dim, marginBottom:6 }}>COPY TO DATE</div>
-                <input type="date" value={copyDate} max={today} onChange={e => e.target.value && setCopyDate(e.target.value)}
+                <input type="date" value={copyDate} onChange={e => e.target.value && setCopyDate(e.target.value)}
                   style={{ width:"100%", background:S.panel2, border:"1px solid "+S.border, borderRadius:8, padding:"11px 12px", color:S.text, fontSize:14, outline:"none", marginBottom:14, boxSizing:"border-box" }} />
                 <div style={{ fontSize:9, letterSpacing:1.5, color:S.dim, marginBottom:6 }}>COPY TO MEAL</div>
                 <div style={{ display:"flex", gap:5, marginBottom:18 }}>
@@ -1990,7 +1987,7 @@
           {/* Empty state */}
           {!hasAnyEntry && (
             <div style={{ padding:"32px 20px", textAlign:"center", color:S.dim, fontSize:13 }}>
-              {isToday ? "Log your first meal of the day." : "No entries for this day."}
+              {isToday ? "Log your first meal of the day." : selectedDate > today ? "Nothing planned yet — add food to plan this day." : "No entries for this day."}
             </div>
           )}
           </div>{/* end scrollable meals */}
@@ -4296,7 +4293,7 @@ Return ONLY this JSON:
                     {recipe.perServing && (
                       <div style={{ marginTop:12, paddingTop:12, borderTop:"1px solid "+S.border }}>
                         <div style={{ fontSize:9, letterSpacing:1.5, color:S.dim, marginBottom:8, fontWeight:600 }}>ADD TO DIARY</div>
-                        <input type="date" value={diaryDate} max={isoToday()} onChange={e=>e.target.value&&setDiaryDate(e.target.value)}
+                        <input type="date" value={diaryDate} onChange={e=>e.target.value&&setDiaryDate(e.target.value)}
                           style={{ width:"100%", background:S.panel2, border:"1px solid "+S.border, borderRadius:8, padding:"9px 10px", color:S.text, fontSize:12, outline:"none", marginBottom:8, boxSizing:"border-box" }} />
                         <div style={{ display:"flex", gap:5, marginBottom:8 }}>
                           {["breakfast","lunch","dinner","snacks"].map(mk => (
@@ -5436,7 +5433,7 @@ Return ONLY this JSON:
                       {!hasMacros ? (
                         <div style={{ fontSize:11,color:S.dimmer,lineHeight:1.4 }}>Set the serving size + macros above and tap SAVE CHANGES first to enable diary logging.</div>
                       ) : (<>
-                        <input type="date" value={diaryDate} max={isoToday()} onChange={e=>e.target.value&&setDiaryDate(e.target.value)}
+                        <input type="date" value={diaryDate} onChange={e=>e.target.value&&setDiaryDate(e.target.value)}
                           style={{ width:"100%",background:S.panel2,border:"1px solid "+S.border,borderRadius:8,padding:"9px 10px",color:S.text,fontSize:12,outline:"none",marginBottom:8,boxSizing:"border-box" }} />
                         <div style={{ display:"flex",gap:5,marginBottom:10 }}>
                           {["breakfast","lunch","dinner","snacks"].map(mk =>
