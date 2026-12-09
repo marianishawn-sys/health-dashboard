@@ -1,4 +1,4 @@
-# Nutrition Concierge — v7.43.0
+# Nutrition Concierge — v7.44.0
 
 Single-file React PWA. No build step. Edit `index.html`, push, GitHub Pages rebuilds in ~30 seconds.
 
@@ -44,6 +44,9 @@ Single-file React PWA. No build step. Edit `index.html`, push, GitHub Pages rebu
   2. Subtracts pantry count-tracked stock (same unit family only).
   3. State-tracked items: `"have"` = sufficient; `"low"`/`"out"` = left in NEEDS RESTOCKING.
   4. Replaces all previous `source:"plan"` grocery entries with fresh shortfall list.
+
+### v7.44.0 — Estimated servings for 1 g = 1 serving recipes
+- Per-gram recipes carry an editable estimate of how many servings a batch makes (`estServings`). Cards show "923 g batch · ≈ 2 servings (~462 g each)" with macros per serving; logging offers ½ / 1 / 1½ / 2 serving buttons in grams.
 
 ### v7.43.0 — Coach can remove grocery items
 - `coach-grocery.json` items may carry `"op": "remove"`: every grocery row with a matching name is removed (case, spacing, plural "s" and a trailing "(312g)" note ignored), from both the shopping list and the legacy list. Items without `op` are added as before.
