@@ -47,7 +47,7 @@
     // see folders by name (only files the app itself created), so we pin the ID directly.
     const DRIVE_FOLDER_ID = "11i-0SWaBcn6ARiUKag8mvI9DRDxUcfyI";
     const CLAUDE_MODEL = "claude-sonnet-4-6";
-    const VERSION = "v7.42.0";
+    const VERSION = "v7.43.0";
 
     const TARGETS = {
       high: { cal: 2228, protein: 178, carbs: 247, fat: 59, fibre: 30 },
@@ -714,7 +714,7 @@
     // ───────────────────── COACH INGEST (M5) ─────────────────────
     // Drain-and-delete: reads coach-*.json files from Drive, ingests content, deletes each file.
     // File types: coach-additions.json (foods), coach-recipes.json, coach-mealplan.json,
-    //             coach-grocery.json (shopping list), coach-deals.json (Deals tab).
+    //             coach-grocery.json (shopping list: items add by default, {op:"remove"} removes), coach-deals.json (Deals tab).
     // Returns { data, changed } — caller saves to Drive if changed === true.
     const ingestCoachFiles = async (parentFolderId, currentData) => {
       const rawFiles = await searchCoachFiles(parentFolderId);
@@ -807,11 +807,21 @@
           }
 
           // ── coach-grocery.json ── add items to the shopping list (source:"coach") ──
+          // op:"remove" drops every row whose name matches (case, spacing, plural-s and a trailing "(312g)" note ignored)
+          // from BOTH groceryList and the legacy grocery array; no match is a no-op. Default op is add.
           if (content.type === "grocery") {
             const list = [...(data.groceryList || [])];
+            let legacy = data.grocery;
+            const gkey = s => (s || "").toLowerCase().replace(/\s*\([^)]*\)\s*$/, "").trim().replace(/\s+/g, " ").replace(/s$/, "");
             (content.items || []).forEach(it => {
               const nm = (it.name || "").trim();
               if (!nm) return;
+              if (it.op === "remove") {
+                const k = gkey(nm);
+                for (let i = list.length - 1; i >= 0; i--) if (gkey(list[i].name) === k) list.splice(i, 1);
+                if (Array.isArray(legacy)) legacy = legacy.filter(g => gkey(g.name) !== k);
+                return;
+              }
               // skip if the same coach item is already on the list (not yet checked off)
               if (list.find(g => g.source === "coach" && !g.done && (g.name||"").toLowerCase() === nm.toLowerCase())) return;
               const ing = (data.ingredients || []).find(i => (i.name||"").toLowerCase().trim() === nm.toLowerCase());
@@ -819,7 +829,7 @@
                 quantity: it.quantity != null ? it.quantity : null, unit: it.unit || null,
                 source: "coach", done: false });
             });
-            data = { ...data, groceryList: list };
+            data = { ...data, groceryList: list, ...(Array.isArray(legacy) ? { grocery: legacy } : {}) };
             changed = true;
           }
 
