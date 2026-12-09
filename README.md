@@ -1,4 +1,4 @@
-# Nutrition Concierge — v7.44.0
+# Nutrition Concierge — v7.45.0
 
 Single-file React PWA. No build step. Edit `index.html`, push, GitHub Pages rebuilds in ~30 seconds.
 
@@ -44,6 +44,9 @@ Single-file React PWA. No build step. Edit `index.html`, push, GitHub Pages rebu
   2. Subtracts pantry count-tracked stock (same unit family only).
   3. State-tracked items: `"have"` = sufficient; `"low"`/`"out"` = left in NEEDS RESTOCKING.
   4. Replaces all previous `source:"plan"` grocery entries with fresh shortfall list.
+
+### v7.45.0 — Recipes log like every food (both tabs)
+- Logging or editing a recipe uses the standard portion screen with BY SERVINGS and BY WEIGHT. The serving line states its size (e.g. "1 cup = 172 g") and editing it is remembered on the recipe (`servingUnit`, and `estServings` for per-gram recipes).
 
 ### v7.44.0 — Estimated servings for 1 g = 1 serving recipes
 - Per-gram recipes carry an editable estimate of how many servings a batch makes (`estServings`). Cards show "923 g batch · ≈ 2 servings (~462 g each)" with macros per serving; logging offers ½ / 1 / 1½ / 2 serving buttons in grams.
