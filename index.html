@@ -47,7 +47,7 @@
     // see folders by name (only files the app itself created), so we pin the ID directly.
     const DRIVE_FOLDER_ID = "11i-0SWaBcn6ARiUKag8mvI9DRDxUcfyI";
     const CLAUDE_MODEL = "claude-sonnet-4-6";
-    const VERSION = "v7.44.0";
+    const VERSION = "v7.45.0";
 
     const TARGETS = {
       high: { cal: 2228, protein: 178, carbs: 247, fat: 59, fibre: 30 },
@@ -985,7 +985,43 @@
     const isPerGramRecipe = (r) => !!r && (/1\s*g\s*=\s*1\s*serv/i.test(r.name || "") || /^1\s*g\b/i.test(r.servingLabel || ""))
       && !(r.perServing && r.perServing.cal >= 20);
     // Per-gram recipes: grams in one estimated serving (batch weight ÷ estServings), or null.
+    const recipeBatchGrams = (r, ingredients) => (r.ingredients || []).reduce((t, x) => {
+      const ing = (ingredients || []).find(i => i.id === x.itemId);
+      return t + (x.grams > 0 ? x.grams : (Number(x.quantity) || 0) * gramsPerUnit(x.unit, ing));
+    }, 0);
+    // The recipe's serving unit word: explicit servingUnit, else its label ("1 cup" → "cup"), else "serving".
+    const recipeUnit = (r) => ((r.servingUnit || (r.servingLabel && !/^1\s*g\b/i.test(r.servingLabel) ? r.servingLabel.replace(/^[\d.\/½¼¾\s]+/, "") : "")).trim() || "serving");
     const servingGramsOf = (r) => isPerGramRecipe(r) && r.estServings > 0 && r.servings > 0 ? Math.round(r.servings / r.estServings) : null;
+
+    // A recipe as a "food" for PortionAdjust. per100g comes from the batch's real weight; one serving =
+    // batch ÷ servings (per-serving recipes) or batch ÷ estServings (1 g = 1 serving recipes).
+    const recipeAsFood = (r, ingredients) => {
+      const ps = r.perServing || {}, v = (k) => ps[k] || 0;
+      if (isPerGramRecipe(r)) return { id: "recipe_" + r.id, recipeId: r.id, name: r.name, brand: "",
+        per100g: { cal: v("cal") * 100, protein: v("protein") * 100, carbs: v("carbs") * 100, fat: v("fat") * 100, fibre: v("fibre") * 100 },
+        servingG: servingGramsOf(r) || 100, servingUnit: recipeUnit(r) };
+      const batch = recipeBatchGrams(r, ingredients), sg = batch > 0 ? batch / (r.servings || 1) : 100, f = sg / 100;
+      return { id: "recipe_" + r.id, recipeId: r.id, name: r.name, brand: "", noWeight: !(batch > 0),   // no ingredient weights → servings only
+        per100g: { cal: v("cal") / f, protein: v("protein") / f, carbs: v("carbs") / f, fat: v("fat") / f, fibre: v("fibre") / f },
+        servingG: round(sg, 1), servingUnit: recipeUnit(r) };
+    };
+    // Log fields for g grams of a recipe (from PortionAdjust's g + opts).
+    const recipeEntryFields = (food, g, opts) => ({
+      grams: round(g, 1),
+      displayQty: opts && opts.displayUnit ? opts.displayQty : round(g, 1),
+      displayUnit: opts && opts.displayUnit ? opts.displayUnit : "g",
+      ...scaleMacros(food.per100g, g),
+    });
+    // A serving size edited in PortionAdjust ("1 cup = 172 g") is remembered on the recipe.
+    const withServingDef = (recipes, recipe, opts, food) => {
+      const sd = opts && opts.servingDef;
+      if (!sd || !(sd.grams > 0)) return recipes;
+      const unitChanged = (sd.unit || "") !== recipeUnit(recipe), gramsChanged = Math.abs(sd.grams - (food.servingG || 0)) > 0.5;
+      if (!unitChanged && !gramsChanged) return recipes;
+      return (recipes || []).map(r => r.id !== recipe.id ? r : {
+        ...r, servingUnit: sd.unit || r.servingUnit,
+        ...(isPerGramRecipe(r) && gramsChanged ? { estServings: round(r.servings / sd.grams, 1) } : {}) });
+    };
 
     const computePerServing = (rows, servings, ingredients) => {
       const n = Math.max(1, Number(servings) || 1);
@@ -1444,19 +1480,13 @@
       };
 
       // Log a recipe (perServing × servings) to a meal — used by the food picker's RECIPES section.
-      const logRecipeEntry = (slot, recipe, servings) => {
-        const ps = recipe.perServing; if (!ps) return;
-        const n = Math.max(0.01, Number(servings) || 1);
-        const entry = {
-          id: uid("log"), name: recipe.name, brand: recipe.servingLabel || "", recipeId: recipe.id,
-          ...(isPerGramRecipe(recipe) ? { grams: round(n, 1), displayQty: round(n, 1), displayUnit: "g" }
-                                      : { grams: 0, displayQty: round(n, 2), displayUnit: n === 1 ? "serving" : "servings" }),
-          cal: round((ps.cal||0)*n), protein: round((ps.protein||0)*n,1), carbs: round((ps.carbs||0)*n,1),
-          fat: round((ps.fat||0)*n,1), fibre: round((ps.fibre||0)*n,1),
-          source: "recipe", ts: new Date().toISOString(),
-        };
+      const logRecipeEntry = (slot, recipe, g, notes, opts, food) => {
+        if (!recipe.perServing || !(g > 0)) return;
+        const entry = { id: uid("log"), name: recipe.name, brand: "", recipeId: recipe.id, ...recipeEntryFields(food, g, opts),
+          ...(notes ? { notes } : {}), source: "recipe", ts: new Date().toISOString() };
         const day = data.logs[selectedDate] || {};
-        saveData({ ...data, logs: { ...data.logs, [selectedDate]: { ...day, [slot]: [...(day[slot] || []), entry] } } });
+        saveData({ ...data, recipes: withServingDef(data.recipes, recipe, opts, food),
+          logs: { ...data.logs, [selectedDate]: { ...day, [slot]: [...(day[slot] || []), entry] } } });
       };
 
       const addFoodToLibrary = (food) => {
@@ -1680,7 +1710,7 @@
               onMissingKey={() => { setShowFoodPicker(false); setShowSettings(true); }}
               onClose={() => setShowFoodPicker(false)}
               onLog={(food, grams, notes, opts) => { useFood(foodPickerSlot, food, grams, notes, opts); setShowFoodPicker(false); }}
-              onLogRecipe={(recipe, servings) => { logRecipeEntry(foodPickerSlot, recipe, servings); setShowFoodPicker(false); }}
+              onLogRecipe={(recipe, g, notes, opts, food) => { logRecipeEntry(foodPickerSlot, recipe, g, notes, opts, food); setShowFoodPicker(false); }}
               onAddNewFood={(food) => addFoodToLibrary(food)}
               onLogAll={(foods) => logMultipleScanned(foodPickerSlot, foods)}
               onDeleteFood={(food) => saveData({ ...data, foods: (data.foods || []).filter(f => f.id !== food.id) })}
@@ -2295,14 +2325,15 @@
               />
             )}
 
-            {mode === "recipe" && selectedRecipe && (
-              <RecipeLog
-                recipe={selectedRecipe}
-                slot={slot}
-                onCancel={() => { setSelectedRecipe(null); setMode("search"); }}
-                onLog={(servings) => onLogRecipe(selectedRecipe, servings)}
-              />
-            )}
+            {mode === "recipe" && selectedRecipe && (() => {
+              const rf = recipeAsFood(selectedRecipe, data.ingredients);
+              return (
+                <PortionAdjust food={rf} slot={slot} lockServing={!!rf.noWeight}
+                  initial={{ mode: isPerGramRecipe(selectedRecipe) ? "grams" : "serving", servings: 1, grams: rf.servingG || 100, unit: "g" }}
+                  onCancel={() => { setSelectedRecipe(null); setMode("search"); }}
+                  onLog={(g, notes, opts) => onLogRecipe(selectedRecipe, g, notes, opts, rf)} />
+              );
+            })()}
 
             {mode === "manual" && (
               <ManualEntry
@@ -2484,7 +2515,8 @@
       const wasCount = entry.displayUnit && !WEIGHT_UNITS.includes(entry.displayUnit);
       // Reuse PortionAdjust (serving/weight toggle + clearable inputs). If the library food
       // is gone, reconstruct one from the entry's stored macros so editing still works.
-      const food = isRecipe ? {
+      const recFood = recipe && recipe.perServing ? recipeAsFood(recipe, data.ingredients) : null;
+      const food = recFood ? recFood : isRecipe ? {
         id: "recipe_" + entry.recipeId, name: entry.name, brand: "",
         per100g: perGramRec   // per-gram: macros per 100 g; per-serving: 1 serving is modelled as 100 "g"
           ? { cal: recPS.cal * 100, protein: recPS.protein * 100, carbs: recPS.carbs * 100, fat: recPS.fat * 100, fibre: (recPS.fibre || 0) * 100 }
@@ -2504,7 +2536,13 @@
         if (!(food.servingG > 0)) food.servingG = entry.displayQty > 0 ? round(g0 / entry.displayQty) : g0;
         if (!food.servingUnit) food.servingUnit = entry.displayUnit;
       }
-      const initial = isRecipe
+      // Weight if it was logged in a weight unit; a "servings"/"cups" entry stays in servings
+      // (e.g. Stuffing logged before it became 1 g = 1 serving).
+      const recByWeight = WEIGHT_UNITS.includes(entry.displayUnit) || (!entry.displayUnit && entry.grams > 0);
+      const initial = recFood
+        ? (recByWeight ? { mode: "grams", grams: entry.grams > 0 ? entry.grams : recQty, unit: WEIGHT_UNITS.includes(entry.displayUnit) ? entry.displayUnit : "g" }
+                       : { mode: "serving", servings: recQty, grams: recQty * (recFood.servingG || 100) })
+        : isRecipe
         ? (perGramRec ? { mode: "grams", grams: recQty, unit: "g" } : { mode: "serving", servings: recQty, grams: recQty * 100 })
         : wasCount
         ? { mode: "serving", servings: entry.displayQty || round(g0 / (food.servingG || 100), 2), grams: g0 }
@@ -2514,6 +2552,11 @@
 
       const doSave = (g, notes, opts) => {
         const m = scaleMacros(food.per100g, g);
+        if (recFood) {
+          onSave(slot, entry.id, { ...recipeEntryFields(recFood, g, opts), brand: "", notes: notes || undefined, ts: entry.ts }, undefined, null, targetSlot);
+          onClose();
+          return;
+        }
         if (isRecipe) {
           const qty = perGramRec ? (opts.displayUnit ? opts.displayQty : round(g, 1)) : round(g / 100, 2);
           onSave(slot, entry.id, {
@@ -2554,7 +2597,7 @@
               )}
             </div>
             <PortionAdjust
-              food={food} slot={targetSlot} initial={initial} title="EDIT" lockServing={isRecipe && !perGramRec}
+              food={food} slot={targetSlot} initial={initial} title="EDIT" lockServing={recFood ? !!recFood.noWeight : isRecipe && !perGramRec}
               logLabel="SAVE ·" initialNotes={entry.notes || ""}
               onCancel={onClose} onLog={doSave}
               onDelete={() => onDelete(slot, entry.id)}
@@ -3695,24 +3738,17 @@
       const recipes     = data.recipes     || [];
       const ingredients = data.ingredients || [];
 
-      const addRecipeToDiary = (recipe) => {
-        const ps = recipe.perServing;
-        if (!ps) return;
-        const n = parseFloat(diaryServings) || 0;
-        if (n <= 0) return;
-        const entry = {
-          id: uid("log"), name: recipe.name, brand: recipe.servingLabel || "", recipeId: recipe.id,
-          ...(isPerGramRecipe(recipe) ? { grams: round(n, 1), displayQty: round(n, 1), displayUnit: "g" }
-                                      : { grams: 0, displayQty: round(n, 2), displayUnit: n === 1 ? "serving" : "servings" }),
-          cal: round((ps.cal||0)*n), protein: round((ps.protein||0)*n,1), carbs: round((ps.carbs||0)*n,1),
-          fat: round((ps.fat||0)*n,1), fibre: round((ps.fibre||0)*n,1),
-          source: "recipe", ts: new Date().toISOString(),
-        };
+      const [portionRecipe, setPortionRecipe] = useState(null);   // recipe whose portion screen is open
+      const addRecipeToDiary = (recipe, g, notes, opts, food) => {
+        if (!recipe.perServing || !(g > 0)) return;
+        const f = recipeEntryFields(food, g, opts);
+        const entry = { id: uid("log"), name: recipe.name, brand: "", recipeId: recipe.id, ...f, ...(notes ? { notes } : {}),
+          source: "recipe", ts: new Date().toISOString() };
         const logs = data.logs || {};
         const day  = logs[diaryDate] || {};
         const meal = [...(day[diaryMeal] || []), entry];
-        setData({ ...data, logs: { ...logs, [diaryDate]: { ...day, [diaryMeal]: meal } } }, true);
-        setDiaryMsg(`✓ ${round(n,2)} ${isPerGramRecipe(recipe) ? "g" : n===1?"serving":"servings"} of ${recipe.name} → ${diaryMeal}`);
+        setData({ ...data, recipes: withServingDef(data.recipes, recipe, opts, food), logs: { ...logs, [diaryDate]: { ...day, [diaryMeal]: meal } } }, true);
+        setDiaryMsg(`✓ ${f.displayQty} ${f.displayUnit} of ${recipe.name} → ${diaryMeal}`);
         setDiaryAdded(recipe.id);
       };
       useEffect(() => {
@@ -4277,13 +4313,13 @@ Return ONLY this JSON:
                 borderRadius:12, marginBottom:10, overflow:"hidden" }}>
 
                 {/* Header row */}
-                <div onClick={() => { setExpandedId(isExpanded ? null : recipe.id); if (!isExpanded) setDiaryServings(String(servingGramsOf(recipe) || (isPerGramRecipe(recipe) ? 100 : 1))); }}
+                <div onClick={() => setExpandedId(isExpanded ? null : recipe.id)}
                   style={{ display:"flex", alignItems:"center", padding:"12px 14px", cursor:"pointer" }}>
                   <div style={{ flex:1 }}>
                     <div style={{ fontSize:14, fontWeight:600, color:S.text }}>{recipe.name}</div>
                     <div style={{ fontSize:11, color:S.dim, marginTop:2 }}>
                       {isPerGramRecipe(recipe)
-                        ? <>{recipe.servings} g batch{servingGramsOf(recipe) ? <span style={{ color:S.text }}> · ≈ {recipe.estServings} serving{recipe.estServings !== 1 ? "s" : ""} (~{servingGramsOf(recipe)} g each)</span> : ""}</>
+                        ? <>{recipe.servings} g batch{servingGramsOf(recipe) ? <span style={{ color:S.text }}> · ≈ {recipe.estServings} {pluralizeUnit(recipeUnit(recipe), recipe.estServings)} (~{servingGramsOf(recipe)} g each)</span> : ""}</>
                         : <>{recipe.servings} serving{recipe.servings !== 1 ? "s" : ""}{recipe.servingLabel ? <span style={{ color:S.dimmer }}> ({recipe.servingLabel})</span> : ""}</>}
                       {" · "}{recipe.ingredients.length} ingredient{recipe.ingredients.length !== 1 ? "s" : ""}
                     </div>
@@ -4292,7 +4328,7 @@ Return ONLY this JSON:
                       return (
                         <div style={{ fontSize:10, color:S.dimmer, marginTop:2 }}>
                           {round(ps.cal * g)} cal · {round(ps.protein * g, 1)}g P · {round(ps.carbs * g, 1)}g C · {round(ps.fat * g, 1)}g F
-                          {ps.fibre > 0 ? ` · ${round(ps.fibre * g, 1)}g fibre` : ""}{" "}/ {servingGramsOf(recipe) ? `serving (${g} g)` : "100 g"}
+                          {ps.fibre > 0 ? ` · ${round(ps.fibre * g, 1)}g fibre` : ""}{" "}/ {servingGramsOf(recipe) ? `${recipeUnit(recipe)} (${g} g)` : "100 g"}
                         </div>
                       );
                     })()}
@@ -4339,30 +4375,11 @@ Return ONLY this JSON:
                             </button>
                           ))}
                         </div>
-                        <div style={{ display:"flex", alignItems:"center", gap:8, marginBottom:8 }}>
-                          <input type="text" inputMode="decimal" value={diaryServings} onChange={e=>setDiaryServings(e.target.value)}
-                            style={{ flex:1, background:S.panel2, border:"1px solid "+S.border, borderRadius:8, padding:"9px 10px", color:S.text, fontSize:13, outline:"none" }} />
-                          <span style={{ fontSize:11, color:S.dim, whiteSpace:"nowrap", minWidth:62, textAlign:"center" }}>{isPerGramRecipe(recipe) ? "grams" : "servings"}</span>
-                        </div>
-                        {servingGramsOf(recipe) && (
-                          <div style={{ display:"flex", gap:5, marginBottom:8 }}>
-                            {[0.5, 1, 1.5, 2].map(k => { const g = Math.round(servingGramsOf(recipe) * k); return (
-                              <button key={k} onClick={() => setDiaryServings(String(g))}
-                                style={{ flex:1, padding:"6px 2px", borderRadius:7, border:`1px solid ${parseFloat(diaryServings)===g?S.accent:S.border}`, background:parseFloat(diaryServings)===g?`${S.accent}22`:S.panel2, color:parseFloat(diaryServings)===g?S.accent:S.dim, fontSize:10, fontWeight:600, cursor:"pointer" }}>
-                                {k === 0.5 ? "½" : k === 1.5 ? "1½" : k} srv · {g}g
-                              </button>); })}
-                          </div>
-                        )}
-                        {(() => { const n = parseFloat(diaryServings)||0; const ps = recipe.perServing; return (
-                          <div style={{ fontSize:10, color:S.dimmer, marginBottom:8, fontFamily:"'DM Mono',monospace" }}>
-                            will log: {round((ps.cal||0)*n)} cal · {round((ps.protein||0)*n,1)}P · {round((ps.carbs||0)*n,1)}C · {round((ps.fat||0)*n,1)}F
-                          </div>
-                        ); })()}
-                        <button onClick={() => addRecipeToDiary(recipe)}
+                        <button onClick={() => setPortionRecipe(recipe)}
                           style={{ width:"100%", background: diaryAdded === recipe.id ? S.panel2 : S.green, color: diaryAdded === recipe.id ? S.green : "#0a0c0f",
                             border: "1px solid " + S.green, borderRadius:8, padding:"11px", fontSize:11, fontWeight:700, letterSpacing:1, cursor:"pointer",
                             transform: diaryAdded === recipe.id ? "scale(0.97)" : "none", transition:"all 0.15s" }}>
-                          {diaryAdded === recipe.id ? "✓ ADDED TO " + diaryMeal.toUpperCase() : "＋ ADD TO DIARY"}
+                          {diaryAdded === recipe.id ? "✓ ADDED TO " + diaryMeal.toUpperCase() : "＋ ADD TO DIARY — SET PORTION →"}
                         </button>
                       </div>
                     )}
@@ -4386,6 +4403,24 @@ Return ONLY this JSON:
               </div>
             );
           })}
+
+          {/* Add to Diary → the same portion screen as any food (BY SERVINGS / BY WEIGHT) */}
+          {portionRecipe && (() => {
+            const rf = recipeAsFood(portionRecipe, ingredients);
+            return (
+              <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.6)", zIndex:300, display:"flex", flexDirection:"column", paddingTop:"env(safe-area-inset-top)" }} onClick={() => setPortionRecipe(null)}>
+                <div className="slideUp" style={{ background:S.bg, marginTop:"auto", borderTopLeftRadius:18, borderTopRightRadius:18, padding:"16px 16px 24px", maxHeight:"92vh", overflowY:"auto" }} onClick={e => e.stopPropagation()}>
+                  <div style={{ fontSize:9, letterSpacing:2, color:S.dim, textAlign:"center", marginBottom:8 }}>
+                    {DOW[new Date(diaryDate+"T12:00:00").getDay()]} {new Date(diaryDate+"T12:00:00").getDate()} {MONTH[new Date(diaryDate+"T12:00:00").getMonth()]} · {diaryMeal.toUpperCase()}
+                  </div>
+                  <PortionAdjust food={rf} slot={diaryMeal} lockServing={!!rf.noWeight}
+                    initial={{ mode: isPerGramRecipe(portionRecipe) ? "grams" : "serving", servings: 1, grams: rf.servingG || 100, unit: "g" }}
+                    onCancel={() => setPortionRecipe(null)}
+                    onLog={(g, notes, opts) => { addRecipeToDiary(portionRecipe, g, notes, opts, rf); setPortionRecipe(null); }} />
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Recipe editor modal */}
           {editRecipe !== null && (
